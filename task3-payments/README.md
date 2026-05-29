@@ -56,8 +56,12 @@ go test ./...
 
 - `TestIdempotentPayment` — retry returns cached confirmed result, single charge in log
 - `TestTimeoutProducesPending` — timeout → pending + retry_safe
+- `TestProviderErrorProducesFailed` — declined charge → failed, not retry-safe, with a failure reason
+- `TestNetworkFailureProducesUnknown` — network failure → unknown + retry_safe, flagged for reconciliation
 - `TestReconciliationDetectsDiscrepancies` — mismatches identified
 - `TestRefund` — refund after confirmed payment, idempotent replay
+
+> Integration tests truncate the event log on setup (`store.Reset`) so re-runs are deterministic.
 
 ## Refund
 

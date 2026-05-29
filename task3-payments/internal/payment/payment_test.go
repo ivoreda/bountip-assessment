@@ -75,6 +75,32 @@ func TestTimeoutProducesPending(t *testing.T) {
 	assert.Equal(t, "provider_timeout", result.FailureReason)
 }
 
+func TestProviderErrorProducesFailed(t *testing.T) {
+	st := testStore(t)
+	svc := payment.New(st, &provider.MockProvider{Mode: provider.ModeProviderError})
+
+	result, err := svc.Initiate(context.Background(), models.InitiateRequest{
+		OrderID: "order-declined", AmountKobo: 180_000, IdempotencyKey: "idem-declined", // ₦1,800
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusFailed, result.Status)
+	assert.False(t, result.RetrySafe, "a declined charge must not be blindly retried")
+	assert.NotEmpty(t, result.FailureReason)
+}
+
+func TestNetworkFailureProducesUnknown(t *testing.T) {
+	st := testStore(t)
+	svc := payment.New(st, &provider.MockProvider{Mode: provider.ModeNetworkFailure})
+
+	result, err := svc.Initiate(context.Background(), models.InitiateRequest{
+		OrderID: "order-network", AmountKobo: 210_000, IdempotencyKey: "idem-network", // ₦2,100
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusUnknown, result.Status)
+	assert.True(t, result.RetrySafe, "network failure is retry-safe but needs reconciliation")
+	assert.Equal(t, "network_failure", result.FailureReason)
+}
+
 func TestReconciliationDetectsDiscrepancies(t *testing.T) {
 	internal := []models.PaymentEvent{
 		{OrderID: "o1", Status: models.StatusPending, Currency: models.CurrencyNGN, AmountKobo: 100_000},

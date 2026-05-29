@@ -31,6 +31,12 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
+// Reset clears all sync state — for integration tests only.
+func (s *Store) Reset(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `TRUNCATE inventory_items, idempotency_keys, sync_operations`)
+	return err
+}
+
 // do indexing on inventory_items table
 
 func (s *Store) Migrate(ctx context.Context) error {

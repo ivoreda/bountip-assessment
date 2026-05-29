@@ -80,6 +80,9 @@ go test ./...
 - `TestCleanSync` — batch applied, quantities updated, idempotent replay safe
 - `TestConflictSync` — two clients with stale versions; second rejected, no silent overwrite
 - `TestMergedSync` — same operation ID resubmitted → merged, quantity unchanged
+- Queue tests (`internal/queue`) — sequence numbers are monotonic, timestamps default, `MarkSynced` removes from the pending batch, and `PendingBatch` respects its limit
+
+> Integration tests truncate server state on setup (`store.Reset`) so re-runs are deterministic.
 
 ## Example client queue usage
 

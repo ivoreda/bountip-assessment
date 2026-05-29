@@ -6,8 +6,8 @@ Scoped inventory service for a restaurant chain with tenant isolation enforced a
 
 - Each **tenant** represents a location; optional `parent_account_id` links locations to a parent account.
 - **Row Level Security (RLS)** on `stock_items` and `stock_movements` filters rows by `current_setting('app.tenant_id')`.
-- Middleware sets `app.tenant_id` per request via `SET LOCAL`, so isolation holds even if application code omits a filter.
-- Aggregate queries use a `SECURITY DEFINER` function to sum stock across child tenants for a parent account.
+- Each request sets `app.tenant_id` via `SET LOCAL` and then `SET LOCAL ROLE app_user`. `app_user` is a `NOBYPASSRLS` role, so the policy is actually enforced — the superuser connection role (and the table owner) would otherwise bypass RLS. Tables also use `FORCE ROW LEVEL SECURITY`. Isolation therefore holds even if application code omits a `WHERE tenant_id` filter.
+- Aggregate queries use a `SECURITY DEFINER` function (owned by the superuser) to sum stock across child tenants for a parent account, intentionally bypassing per-tenant RLS.
 
 ## Index choice
 
@@ -70,3 +70,6 @@ All tenant-scoped routes require `X-Tenant-ID`.
 docker compose up -d
 go test ./...
 ```
+
+- `TestTenantIsolationAndAggregate` — tenant B cannot see tenant A's stock (RLS enforced), while the parent's `SECURITY DEFINER` aggregate sums across both locations.
+- `TestRecordMovement` — a sale decrements stock atomically within the tenant context.

@@ -31,6 +31,7 @@ func testStore(t *testing.T) *store.Store {
 	if err != nil {
 		t.Skipf("postgres unavailable: %v", err)
 	}
+	require.NoError(t, st.Reset(ctx))
 	t.Cleanup(st.Close)
 	return st
 }
