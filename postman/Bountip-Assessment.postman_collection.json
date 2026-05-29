@@ -1,0 +1,713 @@
+{
+  "info": {
+    "_postman_id": "bountip-assessment-collection",
+    "name": "Bountip Assessment API",
+    "description": "HTTP endpoints for all three Bountip assessment tasks.\n\n**Prerequisites**\n1. Start Docker Desktop\n2. Run Postgres for each task:\n   - `make task1-up` (port 8081, Postgres 5433)\n   - `make task2-up` (port 8082, Postgres 5434)\n   - `make task3-up` (port 8083, Postgres 5435)\n3. Start servers in separate terminals:\n   - `make task1-run`\n   - `make task2-run`\n   - `make task3-run`\n\n**Suggested flow (Task 2)**\n1. Create Parent Tenant → save `parent_account_id`\n2. Create Location Tenant → save `tenant_id`\n3. Create Item → save `item_id`\n4. Record Movement / List Stock / Aggregate Stock\n\n**Note:** Task 3 demo (`make task3-demo`) is a CLI script, not an HTTP endpoint. Provider failure mode is controlled server-side via `PROVIDER_MODE` env (`success`, `timeout`, `provider_error`, `network_failure`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "task1_base_url",
+      "value": "http://localhost:8081",
+      "type": "string"
+    },
+    {
+      "key": "task2_base_url",
+      "value": "http://localhost:8082",
+      "type": "string"
+    },
+    {
+      "key": "task3_base_url",
+      "value": "http://localhost:8083",
+      "type": "string"
+    },
+    {
+      "key": "tenant_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "parent_account_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "item_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "idempotency_key",
+      "value": "batch-{{$guid}}",
+      "type": "string"
+    },
+    {
+      "key": "order_id",
+      "value": "order-{{$guid}}",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Task 1 — Sync Engine (:8081)",
+      "description": "Offline-first POS sync with conflict resolution and idempotent batch replay.\n\n**Conflict strategy:** optimistic concurrency + server-wins on version mismatch.\n\n**Operation types:** `item_sold`, `stock_adjusted`, `order_placed`",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{task1_base_url}}/health",
+              "host": ["{{task1_base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Returns `ok` when the sync server is running."
+          },
+          "response": []
+        },
+        {
+          "name": "Sync Batch",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Response has accepted/rejected arrays', function () {",
+                  "        pm.expect(body).to.have.property('accepted');",
+                  "        pm.expect(body).to.have.property('rejected');",
+                  "        pm.expect(body).to.have.property('server_state');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotency_key}}",
+                "description": "Required. Replaying the same key returns the cached sync response without re-applying mutations."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"location-1\",\n  \"operations\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"type\": \"stock_adjusted\",\n      \"item_id\": \"flour\",\n      \"delta\": -3,\n      \"seq\": 1,\n      \"timestamp\": \"2026-05-28T10:00:00Z\",\n      \"base_version\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task1_base_url}}/sync",
+              "host": ["{{task1_base_url}}"],
+              "path": ["sync"]
+            },
+            "description": "Submit a batch of offline POS operations for sync.\n\n**Required header:** `Idempotency-Key`\n\n**Body fields:**\n- `tenant_id` — location identifier\n- `operations[]` — each op needs `id`, `type`, `item_id`, `delta`, `seq`, `timestamp`, `base_version`\n\n**Response:**\n```json\n{\n  \"accepted\": [...],\n  \"rejected\": [{ \"operation\": {...}, \"reason\": \"version_conflict\" }],\n  \"merged\": [],\n  \"server_state\": { \"flour\": { \"quantity\": 7, \"version\": 2 } }\n}\n```\n\n**Rejection reasons:** `version_conflict`, `insufficient_stock`"
+          },
+          "response": [
+            {
+              "name": "200 OK — Clean sync",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accepted\": [\n    {\n      \"id\": \"op-uuid\",\n      \"type\": \"stock_adjusted\",\n      \"item_id\": \"flour\",\n      \"delta\": -3,\n      \"seq\": 1,\n      \"timestamp\": \"2026-05-28T10:00:00Z\",\n      \"base_version\": 1\n    }\n  ],\n  \"rejected\": [],\n  \"merged\": [],\n  \"server_state\": {\n    \"flour\": { \"quantity\": 17, \"version\": 2 }\n  }\n}"
+            },
+            {
+              "name": "200 OK — Conflict rejected",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accepted\": [],\n  \"rejected\": [\n    {\n      \"operation\": {\n        \"id\": \"op-uuid\",\n        \"type\": \"stock_adjusted\",\n        \"item_id\": \"flour\",\n        \"delta\": -3,\n        \"seq\": 2,\n        \"timestamp\": \"2026-05-28T10:05:00Z\",\n        \"base_version\": 1\n      },\n      \"reason\": \"version_conflict\"\n    }\n  ],\n  \"merged\": [],\n  \"server_state\": {\n    \"flour\": { \"quantity\": 6, \"version\": 2 }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Sync Batch — Item Sold",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"location-1\",\n  \"operations\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"type\": \"item_sold\",\n      \"item_id\": \"flour\",\n      \"delta\": -1,\n      \"seq\": 2,\n      \"timestamp\": \"2026-05-28T11:00:00Z\",\n      \"base_version\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task1_base_url}}/sync",
+              "host": ["{{task1_base_url}}"],
+              "path": ["sync"]
+            },
+            "description": "Example sync batch recording a sale (quantity decrement)."
+          },
+          "response": []
+        },
+        {
+          "name": "Sync Batch — Order Placed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"location-1\",\n  \"operations\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"type\": \"order_placed\",\n      \"item_id\": \"flour\",\n      \"delta\": -5,\n      \"seq\": 3,\n      \"timestamp\": \"2026-05-28T12:00:00Z\",\n      \"base_version\": 3\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task1_base_url}}/sync",
+              "host": ["{{task1_base_url}}"],
+              "path": ["sync"]
+            },
+            "description": "Example sync batch for an order placement."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Task 2 — Inventory API (:8082)",
+      "description": "Multi-tenant inventory service with Postgres RLS.\n\n**Auth (simplified):** `X-Tenant-ID` header on all `/v1/*` routes except tenant creation.\n\n**Movement types:** `sale`, `restock`, `waste`",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{task2_base_url}}/health",
+              "host": ["{{task2_base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Returns `ok` when the inventory server is running."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Parent Tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('parent_account_id', body.id);",
+                  "    pm.collectionVariables.set('tenant_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"HQ Parent Account\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/tenants",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "tenants"]
+            },
+            "description": "Bootstrap a parent account. No tenant header required.\n\nAuto-saves `parent_account_id` collection variable on success."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Location Tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('tenant_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Lagos Branch\",\n  \"parent_account_id\": \"{{parent_account_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/tenants",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "tenants"]
+            },
+            "description": "Create a child location under a parent account.\n\nAuto-saves `tenant_id` collection variable on success."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Stock Item",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.collectionVariables.set('item_id', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}",
+                "description": "Required. UUID of the location tenant."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"FLOUR-1KG\",\n  \"name\": \"Flour 1kg\",\n  \"quantity\": 20,\n  \"reorder_level\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/items",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "items"]
+            },
+            "description": "Create a stock item for the authenticated tenant.\n\nAuto-saves `item_id` collection variable on success."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Stock Item",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Premium Flour 1kg\",\n  \"reorder_level\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/items/{{item_id}}",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "items", "{{item_id}}"]
+            },
+            "description": "Update item metadata and/or reorder level. Both fields are optional."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Movement — Sale",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"item_id\": \"{{item_id}}\",\n  \"type\": \"sale\",\n  \"quantity\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/movements",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "movements"]
+            },
+            "description": "Record a sale (decrements stock). Emits structured JSON logs.\n\n**Types:** `sale` | `restock` | `waste`\n\n**Errors:** 409 if insufficient stock, 404 if item not found."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Movement — Restock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"item_id\": \"{{item_id}}\",\n  \"type\": \"restock\",\n  \"quantity\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/movements",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "movements"]
+            },
+            "description": "Record a restock (increments stock)."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Movement — Waste",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"item_id\": \"{{item_id}}\",\n  \"type\": \"waste\",\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task2_base_url}}/v1/movements",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "movements"]
+            },
+            "description": "Record waste/spoilage (decrements stock)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Stock (per location)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{task2_base_url}}/v1/stock",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "stock"]
+            },
+            "description": "Returns all stock items for the authenticated tenant."
+          },
+          "response": []
+        },
+        {
+          "name": "Aggregate Stock (parent account)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Tenant-ID",
+                "value": "{{tenant_id}}",
+                "description": "Any child tenant ID (used as fallback if parent header omitted)."
+              },
+              {
+                "key": "X-Parent-Account-ID",
+                "value": "{{parent_account_id}}",
+                "description": "Optional. Parent account UUID to aggregate across all child locations."
+              }
+            ],
+            "url": {
+              "raw": "{{task2_base_url}}/v1/stock/aggregate",
+              "host": ["{{task2_base_url}}"],
+              "path": ["v1", "stock", "aggregate"]
+            },
+            "description": "Sum quantities by SKU across all locations under a parent account.\n\n```json\n[\n  {\n    \"sku\": \"FLOUR-1KG\",\n    \"name\": \"Flour 1kg\",\n    \"total_quantity\": 37,\n    \"location_count\": 2\n  }\n]\n```"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Task 3 — Payments API (:8083)",
+      "description": "Idempotent payment processing with mock provider.\n\n**Provider mode** is set server-side: `PROVIDER_MODE=success|timeout|provider_error|network_failure`\n\n**CLI demo (not HTTP):** `make task3-demo`",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{task3_base_url}}/health",
+              "host": ["{{task3_base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Returns `ok` when the payment server is running."
+          },
+          "response": []
+        },
+        {
+          "name": "Initiate Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test('Response has status', function () {",
+                  "        pm.expect(body).to.have.property('status');",
+                  "        pm.expect(body).to.have.property('retry_safe');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{order_id}}",
+                "description": "Optional but recommended. Overrides body idempotency_key if set."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_kobo\": 450000,\n  \"idempotency_key\": \"{{order_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task3_base_url}}/v1/payments",
+              "host": ["{{task3_base_url}}"],
+              "path": ["v1", "payments"]
+            },
+            "description": "Initiate an idempotent payment in **Nigerian Naira (NGN)**.\n\n**Amount:** `amount_kobo` — integer kobo (100 kobo = ₦1). Example: `450000` = ₦4,500.00 (Paystack-compatible).\n\n**Outcomes by provider mode:**\n| Mode | Status | retry_safe |\n|------|--------|------------|\n| success | confirmed | false |\n| timeout | pending | true |\n| provider_error | failed | false |\n| network_failure | unknown | true |\n\nReplaying the same idempotency key after a terminal status returns the cached result without double-charging."
+          },
+          "response": [
+            {
+              "name": "200 OK — Confirmed",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order_id\": \"order-123\",\n  \"idempotency_key\": \"order-123\",\n  \"status\": \"confirmed\",\n  \"currency\": \"NGN\",\n  \"amount_kobo\": 450000,\n  \"amount_naira\": \"₦4500.00\",\n  \"provider_ref\": \"PSK_order-123\",\n  \"retry_safe\": false\n}"
+            },
+            {
+              "name": "200 OK — Pending (timeout)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order_id\": \"order-456\",\n  \"idempotency_key\": \"order-456\",\n  \"status\": \"pending\",\n  \"failure_reason\": \"provider_timeout\",\n  \"retry_safe\": true\n}"
+            },
+            {
+              "name": "200 OK — Failed",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order_id\": \"order-789\",\n  \"idempotency_key\": \"order-789\",\n  \"status\": \"failed\",\n  \"failure_reason\": \"provider error: insufficient_funds\",\n  \"retry_safe\": false\n}"
+            }
+          ]
+        },
+        {
+          "name": "Initiate Payment — Idempotent Retry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{order_id}}",
+                "description": "Same key as previous request — should return cached result."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"amount_kobo\": 450000,\n  \"idempotency_key\": \"{{order_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task3_base_url}}/v1/payments",
+              "host": ["{{task3_base_url}}"],
+              "path": ["v1", "payments"]
+            },
+            "description": "Send after a successful payment with the same `order_id` / idempotency key. Should return the cached confirmed result without calling the provider again."
+          },
+          "response": []
+        },
+        {
+          "name": "Refund Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "refund-{{order_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"customer_request\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{task3_base_url}}/v1/payments/{{order_id}}/refund",
+              "host": ["{{task3_base_url}}"],
+              "path": ["v1", "payments", "{{order_id}}", "refund"]
+            },
+            "description": "Refund a confirmed payment. Appends `refunded` to the event log. Requires a prior successful Initiate Payment for the same order_id."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
