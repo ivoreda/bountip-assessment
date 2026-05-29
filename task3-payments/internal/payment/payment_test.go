@@ -75,6 +75,66 @@ func TestTimeoutProducesPending(t *testing.T) {
 	assert.Equal(t, "provider_timeout", result.FailureReason)
 }
 
+func TestTimeoutRetryRecoversWithoutDoubleCharge(t *testing.T) {
+	st := testStore(t)
+	// One provider instance shared across attempts: it records the charge on the
+	// first (timed-out) attempt, mimicking a charge that succeeded provider-side
+	// even though the response was lost.
+	p := &provider.MockProvider{Mode: provider.ModeTimeout}
+	svc := payment.New(st, p)
+
+	req := models.InitiateRequest{OrderID: "order-retry", AmountKobo: 300_000, IdempotencyKey: "idem-retry"}
+
+	first, err := svc.Initiate(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusPending, first.Status)
+
+	// Retry with the same idempotency key: the service must verify provider state
+	// and recover to confirmed instead of charging again.
+	second, err := svc.Initiate(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusConfirmed, second.Status)
+
+	// Exactly one confirmed event — no double charge.
+	events, err := st.ListEvents(context.Background())
+	require.NoError(t, err)
+	confirmed := 0
+	for _, e := range events {
+		if e.OrderID == "order-retry" && e.Status == models.StatusConfirmed {
+			confirmed++
+		}
+	}
+	assert.Equal(t, 1, confirmed)
+}
+
+func TestNetworkFailureRetryStaysUnknown(t *testing.T) {
+	st := testStore(t)
+	// Network failure means the provider never received the charge, so a retry
+	// must not fabricate a confirmation — it stays unknown until reconciled.
+	p := &provider.MockProvider{Mode: provider.ModeNetworkFailure}
+	svc := payment.New(st, p)
+
+	req := models.InitiateRequest{OrderID: "order-net-retry", AmountKobo: 210_000, IdempotencyKey: "idem-net-retry"}
+
+	first, err := svc.Initiate(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusUnknown, first.Status)
+
+	second, err := svc.Initiate(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, models.StatusUnknown, second.Status)
+
+	events, err := st.ListEvents(context.Background())
+	require.NoError(t, err)
+	confirmed := 0
+	for _, e := range events {
+		if e.OrderID == "order-net-retry" && e.Status == models.StatusConfirmed {
+			confirmed++
+		}
+	}
+	assert.Equal(t, 0, confirmed, "a network failure must never be recorded as confirmed")
+}
+
 func TestProviderErrorProducesFailed(t *testing.T) {
 	st := testStore(t)
 	svc := payment.New(st, &provider.MockProvider{Mode: provider.ModeProviderError})

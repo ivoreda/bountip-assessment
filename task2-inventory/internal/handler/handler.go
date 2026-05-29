@@ -105,9 +105,22 @@ func (h *Handler) ListStock(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) AggregateStock(w http.ResponseWriter, r *http.Request) {
+	tenantID := middleware.TenantID(r.Context())
 	parentID := r.Header.Get("X-Parent-Account-ID")
 	if parentID == "" {
-		parentID = middleware.TenantID(r.Context())
+		parentID = tenantID
+	}
+
+	// Authorize: the caller may only aggregate over a parent account it belongs to.
+	// Otherwise any tenant could read another account's cross-location totals.
+	authorized, err := h.store.TenantInParentAccount(r.Context(), tenantID, parentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !authorized {
+		writeError(w, http.StatusForbidden, "tenant not authorized for this parent account")
+		return
 	}
 
 	rows, err := h.store.AggregateStock(r.Context(), parentID)

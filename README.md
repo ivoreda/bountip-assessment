@@ -69,10 +69,10 @@ See [task3-payments/README.md](./task3-payments/README.md) for failure modes and
 ## Assumptions & tradeoffs
 
 - **Standalone modules** — each task is independently runnable with its own Postgres instance (ports 5433–5435) to keep scope manageable in 1–2 days.
-- **Task 1 conflict strategy** — optimistic concurrency with server-wins on version mismatch. Rejected ops are returned explicitly rather than silently merged, which is safer for inventory but requires client-side reconciliation.
+- **Task 1 conflict strategy** — optimistic concurrency with server-wins on version mismatch. A client's `base_version` must match the server's current version exactly (a `base_version` of 0 means "I expect this item not to exist yet"); any mismatch is rejected rather than silently overwritten. Rejected ops are returned explicitly for client-side reconciliation.
 - **Task 2 tenant auth** — simplified to `X-Tenant-ID` header for the assessment; production would use JWT claims mapped to tenant context.
-- **Task 2 RLS** — enforced via Postgres session variables; aggregate queries use a `SECURITY DEFINER` function to cross tenant boundaries for parent accounts only.
-- **Task 3 provider** — mock Paystack-style NGN payments (amounts in kobo). Pending/unknown states are retry-safe; confirmed/failed are terminal.
+- **Task 2 RLS** — enforced via Postgres session variables under a dedicated `NOBYPASSRLS` role; aggregate queries use a `SECURITY DEFINER` function to cross tenant boundaries, and the aggregate endpoint authorizes that the caller actually belongs to the parent account it queries.
+- **Task 3 provider** — mock Paystack-style NGN payments (amounts in kobo). Confirmed/failed/refunded are terminal; pending/unknown are retry-safe. Retries verify provider-side state before re-charging (the mock provider is idempotent on the idempotency key), so a timed-out-but-actually-charged order recovers to `confirmed` rather than double-charging.
 
 ## One thing I would improve given more time
 

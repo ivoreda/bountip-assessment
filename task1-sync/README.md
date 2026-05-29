@@ -10,6 +10,7 @@ Each inventory item carries a monotonic `version`. Clients include `base_version
 
 - If `base_version` matches the server version, the operation is applied and version increments.
 - If versions differ, the operation is **rejected** with `version_conflict` and the current server state is returned.
+- `base_version: 0` means "I expect this item not to exist yet" → it creates the item. If a row already exists, that is treated as a conflict (never a silent overwrite of an existing item).
 
 **Tradeoffs:**
 

@@ -176,6 +176,19 @@ func (s *Store) ListStock(ctx context.Context, tenantID string) ([]models.StockI
 	return items, err
 }
 
+// TenantInParentAccount reports whether tenantID is the parent account itself or
+// one of its child locations. Used to authorize cross-location aggregate queries.
+func (s *Store) TenantInParentAccount(ctx context.Context, tenantID, parentID string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM tenants
+			WHERE id = $1 AND (id = $2 OR parent_account_id = $2)
+		)
+	`, tenantID, parentID).Scan(&ok)
+	return ok, err
+}
+
 func (s *Store) AggregateStock(ctx context.Context, parentAccountID string) ([]models.AggregateStockRow, error) {
 	rows, err := s.pool.Query(ctx, `SELECT sku, name, total_quantity, location_count FROM aggregate_stock_by_sku($1)`, parentAccountID)
 	if err != nil {

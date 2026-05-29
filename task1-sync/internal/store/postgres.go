@@ -133,6 +133,8 @@ func (s *Store) ApplyOperation(ctx context.Context, tenantID string, op models.O
 
 	if rowErr != nil {
 		if rowErr == pgx.ErrNoRows {
+			// base_version 0 means "I believe this item does not exist yet" → create it.
+			// Any other base_version expects an existing row, so it's a conflict.
 			if op.BaseVersion != 0 {
 				return false, "version_conflict", nil
 			}
@@ -141,7 +143,10 @@ func (s *Store) ApplyOperation(ctx context.Context, tenantID string, op models.O
 		} else {
 			return false, "", rowErr
 		}
-	} else if op.BaseVersion != 0 && op.BaseVersion != version {
+	} else if op.BaseVersion != version {
+		// Existing item: the client's base_version must match exactly. A mismatch
+		// (including base_version 0 against an existing row) is a conflict, never a
+		// silent overwrite.
 		return false, "version_conflict", nil
 	}
 

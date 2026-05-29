@@ -33,6 +33,7 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 		return nil, fmt.Errorf("amount_kobo must be positive")
 	}
 
+	// A terminal result is already recorded for this key → return it, never re-charge.
 	existing, err := s.store.LatestTerminalByIdempotencyKey(ctx, key)
 	if err != nil {
 		return nil, err
@@ -41,14 +42,33 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 		return eventToResult(existing), nil
 	}
 
-	_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusInitiated, req.AmountKobo, "", ""))
+	// A prior non-terminal attempt (pending/unknown) may have actually reached the
+	// provider. Verify the provider-side status before charging again so that a
+	// retry after a timeout or network failure cannot double-charge the order.
+	prior, err := s.store.LatestByIdempotencyKey(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if prior != nil {
+		if v, verr := s.provider.Verify(ctx, key); verr == nil && v != nil && v.Status == "success" {
+			if err := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusConfirmed, req.AmountKobo, v.Reference, "")); err != nil {
+				return nil, err
+			}
+			return buildResult(req.OrderID, key, models.StatusConfirmed, req.AmountKobo, v.Reference, "", false), nil
+		}
+	}
+
+	if err := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusInitiated, req.AmountKobo, "", "")); err != nil {
+		return nil, err
+	}
 
 	chargeCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 
 	resp, err := s.provider.Charge(chargeCtx, provider.ChargeRequest{
-		OrderID:    req.OrderID,
-		AmountKobo: req.AmountKobo,
+		OrderID:        req.OrderID,
+		AmountKobo:     req.AmountKobo,
+		IdempotencyKey: key,
 	})
 
 	if err != nil {
@@ -56,11 +76,15 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 	}
 
 	if resp.Status == "failed" {
-		_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", resp.Message))
+		if err := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", resp.Message)); err != nil {
+			return nil, err
+		}
 		return buildResult(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", resp.Message, false), nil
 	}
 
-	_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusConfirmed, req.AmountKobo, resp.Reference, ""))
+	if err := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusConfirmed, req.AmountKobo, resp.Reference, "")); err != nil {
+		return nil, err
+	}
 
 	return buildResult(req.OrderID, key, models.StatusConfirmed, req.AmountKobo, resp.Reference, "", false), nil
 }
@@ -68,13 +92,19 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 func (s *Service) handleFailure(ctx context.Context, req models.InitiateRequest, key string, err error) (*models.PaymentResult, error) {
 	switch {
 	case provider.IsTimeout(err):
-		_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusPending, req.AmountKobo, "", "provider_timeout"))
+		if aerr := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusPending, req.AmountKobo, "", "provider_timeout")); aerr != nil {
+			return nil, aerr
+		}
 		return buildResult(req.OrderID, key, models.StatusPending, req.AmountKobo, "", "provider_timeout", true), nil
 	case provider.IsNetwork(err):
-		_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusUnknown, req.AmountKobo, "", "network_failure"))
+		if aerr := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusUnknown, req.AmountKobo, "", "network_failure")); aerr != nil {
+			return nil, aerr
+		}
 		return buildResult(req.OrderID, key, models.StatusUnknown, req.AmountKobo, "", "network_failure", true), nil
 	case provider.IsProviderError(err):
-		_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", err.Error()))
+		if aerr := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", err.Error())); aerr != nil {
+			return nil, aerr
+		}
 		return buildResult(req.OrderID, key, models.StatusFailed, req.AmountKobo, "", err.Error(), false), nil
 	default:
 		return nil, err
@@ -118,7 +148,9 @@ func (s *Service) Refund(ctx context.Context, req models.RefundRequest) (*models
 		reason = "customer_request"
 	}
 
-	_ = s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusRefunded, confirmed.AmountKobo, confirmed.ProviderRef, reason))
+	if err := s.store.AppendEvent(ctx, newEvent(req.OrderID, key, models.StatusRefunded, confirmed.AmountKobo, confirmed.ProviderRef, reason)); err != nil {
+		return nil, err
+	}
 
 	return buildResult(req.OrderID, key, models.StatusRefunded, confirmed.AmountKobo, confirmed.ProviderRef, reason, false), nil
 }
