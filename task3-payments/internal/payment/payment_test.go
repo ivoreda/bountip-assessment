@@ -77,9 +77,6 @@ func TestTimeoutProducesPending(t *testing.T) {
 
 func TestTimeoutRetryRecoversWithoutDoubleCharge(t *testing.T) {
 	st := testStore(t)
-	// One provider instance shared across attempts: it records the charge on the
-	// first (timed-out) attempt, mimicking a charge that succeeded provider-side
-	// even though the response was lost.
 	p := &provider.MockProvider{Mode: provider.ModeTimeout}
 	svc := payment.New(st, p)
 
@@ -89,13 +86,10 @@ func TestTimeoutRetryRecoversWithoutDoubleCharge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.StatusPending, first.Status)
 
-	// Retry with the same idempotency key: the service must verify provider state
-	// and recover to confirmed instead of charging again.
 	second, err := svc.Initiate(context.Background(), req)
 	require.NoError(t, err)
 	assert.Equal(t, models.StatusConfirmed, second.Status)
 
-	// Exactly one confirmed event — no double charge.
 	events, err := st.ListEvents(context.Background())
 	require.NoError(t, err)
 	confirmed := 0
@@ -109,8 +103,6 @@ func TestTimeoutRetryRecoversWithoutDoubleCharge(t *testing.T) {
 
 func TestNetworkFailureRetryStaysUnknown(t *testing.T) {
 	st := testStore(t)
-	// Network failure means the provider never received the charge, so a retry
-	// must not fabricate a confirmation — it stays unknown until reconciled.
 	p := &provider.MockProvider{Mode: provider.ModeNetworkFailure}
 	svc := payment.New(st, p)
 
@@ -132,7 +124,7 @@ func TestNetworkFailureRetryStaysUnknown(t *testing.T) {
 			confirmed++
 		}
 	}
-	assert.Equal(t, 0, confirmed, "a network failure must never be recorded as confirmed")
+	assert.Equal(t, 0, confirmed)
 }
 
 func TestProviderErrorProducesFailed(t *testing.T) {
@@ -144,7 +136,7 @@ func TestProviderErrorProducesFailed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, models.StatusFailed, result.Status)
-	assert.False(t, result.RetrySafe, "a declined charge must not be blindly retried")
+	assert.False(t, result.RetrySafe)
 	assert.NotEmpty(t, result.FailureReason)
 }
 
@@ -157,7 +149,7 @@ func TestNetworkFailureProducesUnknown(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, models.StatusUnknown, result.Status)
-	assert.True(t, result.RetrySafe, "network failure is retry-safe but needs reconciliation")
+	assert.True(t, result.RetrySafe)
 	assert.Equal(t, "network_failure", result.FailureReason)
 }
 

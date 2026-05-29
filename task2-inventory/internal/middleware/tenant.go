@@ -12,7 +12,7 @@ func TenantID(ctx context.Context) string {
 	return v
 }
 
-// Tenant extracts X-Tenant-ID and stores it in request context.
+// Tenant reads X-Tenant-ID into request context.
 func Tenant(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID := r.Header.Get("X-Tenant-ID")

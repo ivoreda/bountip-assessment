@@ -27,8 +27,7 @@ func main() {
 	}
 	defer st.Close()
 
-	fmt.Println("=== Payment Reliability Demo (NGN) ===")
-	fmt.Println("All amounts in kobo — 100 kobo = ₦1 Naira (Paystack-compatible)")
+	fmt.Println("payment demo")
 
 	scenarios := []struct {
 		name string
@@ -71,7 +70,7 @@ func main() {
 	}
 
 	disc := reconciliation.Reconcile(events, providerTxs)
-	fmt.Println("\n=== Reconciliation Report (NGN) ===")
+	fmt.Println("\nreconciliation:")
 	for _, d := range disc {
 		fmt.Printf("- [%s] order=%s internal=%s provider=%s: %s\n",
 			d.Type, d.OrderID, d.InternalStatus, d.ProviderStatus, d.Details)

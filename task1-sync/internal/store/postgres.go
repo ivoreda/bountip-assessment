@@ -31,13 +31,11 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Reset clears all sync state — for integration tests only.
+// Reset clears tables between tests.
 func (s *Store) Reset(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `TRUNCATE inventory_items, idempotency_keys, sync_operations`)
 	return err
 }
-
-// do indexing on inventory_items table
 
 func (s *Store) Migrate(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `
@@ -133,8 +131,6 @@ func (s *Store) ApplyOperation(ctx context.Context, tenantID string, op models.O
 
 	if rowErr != nil {
 		if rowErr == pgx.ErrNoRows {
-			// base_version 0 means "I believe this item does not exist yet" → create it.
-			// Any other base_version expects an existing row, so it's a conflict.
 			if op.BaseVersion != 0 {
 				return false, "version_conflict", nil
 			}
@@ -144,9 +140,6 @@ func (s *Store) ApplyOperation(ctx context.Context, tenantID string, op models.O
 			return false, "", rowErr
 		}
 	} else if op.BaseVersion != version {
-		// Existing item: the client's base_version must match exactly. A mismatch
-		// (including base_version 0 against an existing row) is a conflict, never a
-		// silent overwrite.
 		return false, "version_conflict", nil
 	}
 

@@ -6,7 +6,6 @@ import (
 	"github.com/bountip/task3-payments/internal/models"
 )
 
-// Reconcile compares internal payment events against provider-side transactions (NGN/kobo).
 func Reconcile(internal []models.PaymentEvent, provider []models.ProviderTransaction) []models.Discrepancy {
 	latestInternal := latestStatusByOrder(internal)
 	providerByOrder := mapProvider(provider)

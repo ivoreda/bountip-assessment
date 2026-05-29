@@ -37,7 +37,6 @@ func TestEnqueueAssignsMonotonicSequence(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, batch, 3)
 
-	// Sequence numbers must be strictly increasing in enqueue order.
 	assert.Equal(t, int64(1), batch[0].Seq)
 	assert.Equal(t, int64(2), batch[1].Seq)
 	assert.Equal(t, int64(3), batch[2].Seq)
@@ -56,7 +55,7 @@ func TestEnqueueDefaultsTimestamp(t *testing.T) {
 	batch, err := q.PendingBatch(10)
 	require.NoError(t, err)
 	require.Len(t, batch, 1)
-	assert.False(t, batch[0].Timestamp.IsZero(), "timestamp should be set automatically")
+	assert.False(t, batch[0].Timestamp.IsZero())
 	assert.WithinDuration(t, time.Now().UTC(), batch[0].Timestamp, time.Minute)
 }
 
@@ -71,7 +70,7 @@ func TestMarkSyncedRemovesFromPending(t *testing.T) {
 
 	batch, err := q.PendingBatch(10)
 	require.NoError(t, err)
-	require.Len(t, batch, 1, "synced operation should no longer be pending")
+	require.Len(t, batch, 1)
 	assert.NotEqual(t, syncedID, batch[0].ID)
 }
 
@@ -89,5 +88,5 @@ func TestPendingBatchRespectsLimit(t *testing.T) {
 
 	batch, err := q.PendingBatch(2)
 	require.NoError(t, err)
-	assert.Len(t, batch, 2, "batch should respect the limit")
+	assert.Len(t, batch, 2)
 }

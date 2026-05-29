@@ -5,10 +5,8 @@ import (
 	"time"
 )
 
-// CurrencyNGN is the ISO 4217 code for Nigerian Naira.
 const CurrencyNGN = "NGN"
 
-// KoboPerNaira is the number of kobo in one Naira (Paystack-compatible subunit).
 const KoboPerNaira = 100
 
 type PaymentStatus string
@@ -22,7 +20,6 @@ const (
 	StatusUnknown   PaymentStatus = "unknown"
 )
 
-// InitiateRequest starts a payment. AmountKobo is in kobo (100 kobo = ₦1).
 type InitiateRequest struct {
 	OrderID        string `json:"order_id"`
 	AmountKobo     int    `json:"amount_kobo"`
@@ -75,7 +72,6 @@ type Discrepancy struct {
 	Details        string `json:"details"`
 }
 
-// FormatNaira renders kobo as a Naira string, e.g. 450000 → "4500.00".
 func FormatNaira(kobo int) string {
 	sign := ""
 	if kobo < 0 {

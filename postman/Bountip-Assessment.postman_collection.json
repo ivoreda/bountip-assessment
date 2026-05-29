@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "bountip-assessment-collection",
     "name": "Bountip Assessment API",
-    "description": "HTTP endpoints for all three Bountip assessment tasks.\n\n**Prerequisites**\n1. Start Docker Desktop\n2. Run Postgres for each task:\n   - `make task1-up` (port 8081, Postgres 5433)\n   - `make task2-up` (port 8082, Postgres 5434)\n   - `make task3-up` (port 8083, Postgres 5435)\n3. Start servers in separate terminals:\n   - `make task1-run`\n   - `make task2-run`\n   - `make task3-run`\n\n**Suggested flow (Task 2)**\n1. Create Parent Tenant → save `parent_account_id`\n2. Create Location Tenant → save `tenant_id`\n3. Create Item → save `item_id`\n4. Record Movement / List Stock / Aggregate Stock\n\n**Note:** Task 3 demo (`make task3-demo`) is a CLI script, not an HTTP endpoint. Provider failure mode is controlled server-side via `PROVIDER_MODE` env (`success`, `timeout`, `provider_error`, `network_failure`).",
+    "description": "Bountip API endpoints. Start Postgres (`make task1-up`, etc.) and servers (`make task1-run`, etc.) first.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -598,7 +598,7 @@
               "host": ["{{task3_base_url}}"],
               "path": ["v1", "payments"]
             },
-            "description": "Initiate an idempotent payment in **Nigerian Naira (NGN)**.\n\n**Amount:** `amount_kobo` — integer kobo (100 kobo = ₦1). Example: `450000` = ₦4,500.00 (Paystack-compatible).\n\n**Outcomes by provider mode:**\n| Mode | Status | retry_safe |\n|------|--------|------------|\n| success | confirmed | false |\n| timeout | pending | true |\n| provider_error | failed | false |\n| network_failure | unknown | true |\n\nReplaying the same idempotency key after a terminal status returns the cached result without double-charging."
+            "description": "Initiate a payment. Amount in kobo (100 kobo = ₦1). Set PROVIDER_MODE on the server to test failure modes."
           },
           "response": [
             {

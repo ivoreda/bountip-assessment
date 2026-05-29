@@ -83,7 +83,6 @@ func TestCleanSync(t *testing.T) {
 	assert.Equal(t, 15, resp.ServerState[itemID].Quantity)
 	assert.Equal(t, 2, resp.ServerState[itemID].Version)
 
-	// Idempotent replay returns same outcome without double mutation
 	replayKey := uuid.NewString()
 	first := postSync(t, handler, replayKey, models.SyncRequest{
 		TenantID: tenantID,
@@ -182,7 +181,6 @@ func TestMergedSync(t *testing.T) {
 	require.Len(t, first.Accepted, 1)
 	assert.Empty(t, first.Merged)
 
-	// Same operation ID in a new batch — already integrated, reported as merged.
 	second := postSync(t, handler, uuid.NewString(), models.SyncRequest{
 		TenantID:   tenantID,
 		Operations: []models.Operation{op},

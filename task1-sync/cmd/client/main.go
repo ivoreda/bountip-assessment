@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// Simulates an offline POS client: enqueue mutations locally, then sync when online.
 func main() {
 	syncURL := envOr("SYNC_URL", "http://localhost:8081/sync")
 	tenantID := envOr("TENANT_ID", "location-1")
@@ -28,10 +27,9 @@ func main() {
 	}
 	defer q.Close()
 
-	fmt.Println("=== POS Client — offline queue demo ===")
-	fmt.Printf("Queue DB: %s\n", dbPath)
+	fmt.Println("POS client")
+	fmt.Printf("queue: %s\n", dbPath)
 
-	// Simulate offline sales while disconnected from the server.
 	offlineOps := []models.Operation{
 		{
 			ID:          uuid.NewString(),
@@ -55,7 +53,7 @@ func main() {
 		if err := q.Enqueue(op); err != nil {
 			log.Fatalf("enqueue: %v", err)
 		}
-		fmt.Printf("  queued offline: %s %s delta=%d seq=%d\n", op.Type, op.ItemID, op.Delta, op.Seq)
+		fmt.Printf("  queued: %s %s delta=%d\n", op.Type, op.ItemID, op.Delta)
 	}
 
 	batch, err := q.PendingBatch(100)
@@ -67,7 +65,7 @@ func main() {
 		return
 	}
 
-	fmt.Printf("\nReconnecting — syncing %d operation(s) to %s\n", len(batch), syncURL)
+	fmt.Printf("\nSyncing %d operation(s) to %s\n", len(batch), syncURL)
 
 	batchKey := uuid.NewString()
 	resp, err := syncBatch(syncURL, batchKey, tenantID, batch)
@@ -89,17 +87,14 @@ func main() {
 		if err := q.MarkSynced(syncedIDs); err != nil {
 			log.Fatalf("mark synced: %v", err)
 		}
-		fmt.Printf("\nMarked %d operation(s) as synced locally.\n", len(syncedIDs))
+		fmt.Printf("\nMarked %d operation(s) synced.\n", len(syncedIDs))
 	}
 	if len(resp.Rejected) > 0 {
-		fmt.Println("\nRejected operations remain in the local queue for manual reconciliation.")
+		fmt.Println("\nRejected:")
 		for _, r := range resp.Rejected {
-			fmt.Printf("  - %s: %s (reason: %s)\n", r.Operation.ID, r.Operation.Type, r.Reason)
+			fmt.Printf("  %s: %s (%s)\n", r.Operation.ID, r.Operation.Type, r.Reason)
 		}
 	}
-
-	fmt.Printf("\nTip: seed server item first if needed — POST /sync with base_version 0 creates new items.\n")
-	fmt.Printf("     Idempotency-Key for this batch: %s (replay returns cached response)\n", batchKey)
 }
 
 func syncBatch(url, idempotencyKey, tenantID string, ops []models.Operation) (*models.SyncResponse, error) {

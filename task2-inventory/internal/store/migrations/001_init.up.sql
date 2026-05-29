@@ -36,10 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_stock_items_tenant_low_stock
 CREATE INDEX IF NOT EXISTS idx_stock_movements_tenant_item
     ON stock_movements (tenant_id, item_id, created_at DESC);
 
--- Row-level security for tenant isolation at the data layer.
--- The connection role is a superuser (and table owner), both of which bypass
--- RLS. So per-request queries run as a dedicated NOBYPASSRLS role (app_user) via
--- SET LOCAL ROLE, and FORCE ensures the policy applies even to the table owner.
+-- Row-level security
 ALTER TABLE stock_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_movements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_items FORCE ROW LEVEL SECURITY;
@@ -53,7 +50,7 @@ DROP POLICY IF EXISTS stock_movements_tenant_isolation ON stock_movements;
 CREATE POLICY stock_movements_tenant_isolation ON stock_movements
     USING (tenant_id = current_setting('app.tenant_id', true)::uuid);
 
--- Non-superuser role that is actually subject to RLS. Created idempotently.
+-- app_user is subject to RLS (the default connection role is not)
 DO $$ BEGIN
     CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;
 EXCEPTION WHEN duplicate_object THEN NULL;
@@ -63,7 +60,7 @@ GRANT USAGE ON SCHEMA public TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON stock_items, stock_movements TO app_user;
 GRANT SELECT ON tenants TO app_user;
 
--- Parent aggregate queries bypass RLS via SECURITY DEFINER function
+-- Parent aggregate queries bypass RLS
 CREATE OR REPLACE FUNCTION aggregate_stock_by_sku(parent UUID)
 RETURNS TABLE (sku TEXT, name TEXT, total_quantity BIGINT, location_count BIGINT)
 LANGUAGE sql

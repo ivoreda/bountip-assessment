@@ -10,7 +10,7 @@ import (
 	"github.com/bountip/task1-sync/internal/models"
 )
 
-// Queue is a SQLite-backed local operation queue simulating an offline POS client.
+// Queue stores pending operations in SQLite.
 type Queue struct {
 	db *sql.DB
 }

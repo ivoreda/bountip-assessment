@@ -33,7 +33,6 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 		return nil, fmt.Errorf("amount_kobo must be positive")
 	}
 
-	// A terminal result is already recorded for this key → return it, never re-charge.
 	existing, err := s.store.LatestTerminalByIdempotencyKey(ctx, key)
 	if err != nil {
 		return nil, err
@@ -42,9 +41,6 @@ func (s *Service) Initiate(ctx context.Context, req models.InitiateRequest) (*mo
 		return eventToResult(existing), nil
 	}
 
-	// A prior non-terminal attempt (pending/unknown) may have actually reached the
-	// provider. Verify the provider-side status before charging again so that a
-	// retry after a timeout or network failure cannot double-charge the order.
 	prior, err := s.store.LatestByIdempotencyKey(ctx, key)
 	if err != nil {
 		return nil, err

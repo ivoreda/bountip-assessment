@@ -8,7 +8,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// MovementLogger emits structured JSON logs for the movements endpoint.
+// MovementLogger logs request metadata for POST /v1/movements.
 func MovementLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

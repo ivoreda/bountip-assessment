@@ -29,7 +29,7 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Reset clears payment events — for integration tests only.
+// Reset clears tables between tests.
 func (s *Store) Reset(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `TRUNCATE payment_events`)
 	return err
@@ -55,7 +55,6 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Upgrade legacy column name from earlier iterations of this assessment.
 	_, _ = s.pool.Exec(ctx, `
 		DO $$ BEGIN
 			ALTER TABLE payment_events RENAME COLUMN amount_cents TO amount_kobo;

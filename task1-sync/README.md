@@ -1,48 +1,30 @@
 # Task 1 — Offline-first Sync Engine
 
-A prototype conflict-resolution sync system for offline POS clients.
+Conflict-resolution sync for offline POS clients.
 
-## Design decisions
+## Conflict strategy
 
-### Conflict strategy: optimistic concurrency + server-wins
+Optimistic concurrency with server-wins. Each item has a `version`; clients send `base_version` from their last read. If it matches, the op is applied. If not, it's rejected with `version_conflict` and the current server state is returned.
 
-Each inventory item carries a monotonic `version`. Clients include `base_version` (the version they read before mutating). On sync:
+`base_version: 0` is only valid when creating a new item. If the item already exists, that's a conflict.
 
-- If `base_version` matches the server version, the operation is applied and version increments.
-- If versions differ, the operation is **rejected** with `version_conflict` and the current server state is returned.
-- `base_version: 0` means "I expect this item not to exist yet" → it creates the item. If a row already exists, that is treated as a conflict (never a silent overwrite of an existing item).
+Other strategies considered: last-write-wins (silent data loss on concurrent decrements), CRDTs (hard to keep inventory from going negative). Server-wins was the safest fit here.
 
-**Tradeoffs:**
+## Idempotency
 
-| Strategy | Pros | Cons |
-|----------|------|------|
-| Last-write-wins | Simple | Silent data loss on concurrent stock decrements |
-| CRDT | Strong eventual consistency | Hard to model bounded inventory (can't go negative) |
-| Server-wins (chosen) | No silent overwrites; clear client retry path | Client must reconcile rejected ops manually |
-
-### Idempotency
-
-`Idempotency-Key` header (batch UUID) is stored with the full sync response. Replaying the same batch returns the cached diff without re-applying mutations. Individual operations are also deduplicated by operation `id`.
-
-### Client queue
-
-SQLite-backed local queue assigns monotonic sequence numbers and timestamps. Pending (unsynced) operations are batched and sent to `POST /sync`.
+- Batch level: `Idempotency-Key` header caches the full response.
+- Operation level: duplicate operation IDs are reported as `merged`, not re-applied.
 
 ## Run locally
 
 ```bash
-# Start Postgres
 docker compose up -d
-
-# Run server (default :8081)
 export DATABASE_URL="postgres://sync:sync@localhost:5433/sync?sslmode=disable"
-go run ./cmd/server
-
-# Simulated offline POS client (server must be running; seed item first — see WALKTHROUGH.md)
-go run ./cmd/client
+go run ./cmd/server   # :8081
+go run ./cmd/client   # enqueue offline ops, then sync
 ```
 
-## Sync endpoint
+## API
 
 ```http
 POST /sync
@@ -63,33 +45,11 @@ Content-Type: application/json
 }
 ```
 
-Response includes `accepted`, `rejected`, `merged`, and `server_state`.
-
-| Bucket | Meaning |
-|--------|---------|
-| `accepted` | Newly applied this sync |
-| `merged` | Operation ID already integrated in a prior sync |
-| `rejected` | Version conflict or insufficient stock |
+Response: `accepted`, `rejected`, `merged`, `server_state`.
 
 ## Tests
 
 ```bash
 docker compose up -d
 go test ./...
-```
-
-- `TestCleanSync` — batch applied, quantities updated, idempotent replay safe
-- `TestConflictSync` — two clients with stale versions; second rejected, no silent overwrite
-- `TestMergedSync` — same operation ID resubmitted → merged, quantity unchanged
-- Queue tests (`internal/queue`) — sequence numbers are monotonic, timestamps default, `MarkSynced` removes from the pending batch, and `PendingBatch` respects its limit
-
-> Integration tests truncate server state on setup (`store.Reset`) so re-runs are deterministic.
-
-## Example client queue usage
-
-```go
-q, _ := queue.Open("pos-client.db")
-_ = q.Enqueue(models.Operation{ID: uuid.NewString(), Type: models.OpItemSold, ItemID: "flour", Delta: -1, BaseVersion: 1})
-batch, _ := q.PendingBatch(100)
-// POST batch to /sync, then q.MarkSynced(acceptedIDs)
 ```

@@ -53,8 +53,6 @@ func (s *Store) WithTenant(ctx context.Context, tenantID string, fn func(pgx.Tx)
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
 		return err
 	}
-	// Drop to a NOBYPASSRLS role so the tenant isolation policies are enforced.
-	// The superuser connection role would otherwise bypass RLS entirely.
 	if _, err := tx.Exec(ctx, `SET LOCAL ROLE app_user`); err != nil {
 		return err
 	}
@@ -64,7 +62,7 @@ func (s *Store) WithTenant(ctx context.Context, tenantID string, fn func(pgx.Tx)
 	return tx.Commit(ctx)
 }
 
-// Reset clears all tenant data — for integration tests only.
+// Reset clears tables between tests.
 func (s *Store) Reset(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `TRUNCATE stock_movements, stock_items, tenants CASCADE`)
 	return err
@@ -176,8 +174,6 @@ func (s *Store) ListStock(ctx context.Context, tenantID string) ([]models.StockI
 	return items, err
 }
 
-// TenantInParentAccount reports whether tenantID is the parent account itself or
-// one of its child locations. Used to authorize cross-location aggregate queries.
 func (s *Store) TenantInParentAccount(ctx context.Context, tenantID, parentID string) (bool, error) {
 	var ok bool
 	err := s.pool.QueryRow(ctx, `

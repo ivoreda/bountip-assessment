@@ -54,7 +54,6 @@ func TestTenantIsolationAndAggregate(t *testing.T) {
 	_, err = st.CreateItem(ctx, locB.ID, models.CreateItemRequest{SKU: "FLOUR-1KG", Name: "Flour 1kg", Quantity: 7, ReorderLevel: 5})
 	require.NoError(t, err)
 
-	// Tenant B cannot see tenant A stock via API
 	router := chi.NewRouter()
 	router.Route("/v1", func(r chi.Router) {
 		r.Use(middleware.Tenant)
